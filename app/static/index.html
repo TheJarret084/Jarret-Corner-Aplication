@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarret Corner 2</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Jarret Corner <span>2</span></div>
+    <nav class="nav">
+      <button class="nav-btn active" data-view="home">Main</button>
+      <button class="nav-btn" data-view="fnmm">FNMM-Descompacter</button>
+      <button class="nav-btn" data-view="fml">FML / FMP</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section id="view-home" class="view">
+      <div class="hero card">
+        <p class="eyebrow">Rust core + UI web (misma base)</p>
+        <h1>Qué onda, soy <span class="accent">Jarret.</span></h1>
+        <p>Esta es la versión <strong>Jarret_Corner2</strong>: misma idea, pero con la lógica en Rust para poder llevarla a escritorio y móvil.</p>
+        <div class="tags">
+          <span class="tag">Rust</span>
+          <span class="tag">Core compartido</span>
+          <span class="tag">Desktop/Mobile ready</span>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h2>Proyectos incluidos</h2>
+          <ul id="project-list" class="list"></ul>
+        </div>
+        <div class="card">
+          <h2>Estado</h2>
+          <p id="app-info" class="muted">Cargando...</p>
+          <p class="muted small">La UI es web, pero el procesamiento corre en el core Rust. Este mismo core se puede compilar a WASM, desktop o móvil.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-fnmm" class="view hidden">
+      <div class="card">
+        <p class="eyebrow">Herramienta</p>
+        <h1>FNMM-Descompacter</h1>
+        <p class="muted">Extrae sprites (PNGs) de un <code>.FNMM</code>, permite optimizarlos, y reconstruye el FNMM. Lógica en Rust.</p>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h2>1) Extraer sprites</h2>
+          <label class="field">Archivo .FNMM original
+            <input id="fnmmFile" type="file" accept=".fnmm,.FNMM,.zip">
+          </label>
+          <button id="extractBtn" class="btn primary">Extraer sprites</button>
+          <div id="extractOut" class="out"></div>
+        </div>
+
+        <div class="card">
+          <h2>2) Reconstruir FNMM</h2>
+          <label class="field">ZIP optimizado (con mapping.json)
+            <input id="optZipFile" type="file" accept=".zip">
+          </label>
+          <button id="rebuildBtn" class="btn">Importar y reconstruir</button>
+          <div id="rebuildOut" class="out"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Logs</h2>
+        <pre id="log" class="log">Esperando acción...</pre>
+      </div>
+    </section>
+
+    <section id="view-fml" class="view hidden">
+      <div class="card">
+        <p class="eyebrow">Mini Toolbox</p>
+        <h1>FML / FMP</h1>
+        <p class="muted">Abre un <code>.FML</code> o <code>.FMP</code>, inspecciona, optimiza sus sprites (PNGs) y conviértelo a su formato inverso. Todo en Rust.</p>
+      </div>
+
+      <div class="card">
+        <h2>Archivo</h2>
+        <label class="field">Selecciona .FML o .FMP
+          <input id="fmlFile" type="file" accept=".fml,.FML,.fmp,.FMP">
+        </label>
+        <div class="row">
+          <button id="fmlInspectBtn" class="btn">Inspeccionar</button>
+          <button id="fmlOptimizeBtn" class="btn primary">Optimizar sprites</button>
+          <button id="toFmpBtn" class="btn">Convertir a FMP</button>
+          <button id="toFmlBtn" class="btn">Convertir a FML</button>
+        </div>
+        <p class="muted small">Optimizar recomprime los PNG internos (funciona con FML y FMP). Convertir usa el formato opuesto al archivo cargado.</p>
+        <div id="fmlOut" class="out"></div>
+      </div>
+
+      <div class="card">
+        <h2>Info / Logs</h2>
+        <pre id="fmlLog" class="log">Esperando acción...</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Jarret Corner 2 · core en Rust</span>
+    <span class="muted small">Main + FNMM-Descompacter + FML/FMP (misma base)</span>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

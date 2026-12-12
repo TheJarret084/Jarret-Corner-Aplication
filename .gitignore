@@ -1,0 +1,10 @@
+/target
+**/target
+/dist
+/dist-apk
+/src-tauri/gen
+.DS_Store
+
+# Archivos de prueba (locales)
+*.fml
+*.fmp
