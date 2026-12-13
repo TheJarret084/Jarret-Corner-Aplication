@@ -1,31 +1,39 @@
-# Jarret_Corner2 (Rust)
+# Jarret Corner Tools (Rust)
 
-Reescritura base de **Jarret Corner** en Rust, con un solo código para:
+Herramientas de **Jarret Corner** reescritas en Rust, con un solo código para web, escritorio y Android.
 
-- **Main** (portada)
-- **FNMM-Descompacter** (extraer/reconstruir `.FNMM`)
+## Herramientas
+
+- **FMLDescompacter**
+  - Abre `.FML` y `.FMP`
+  - Inspecciona el contenido (sprites, animaciones, PNGs)
+  - Optimiza/recomprime los PNG internos
+  - Convierte **FML → FMP** y **FMP → FML**
+- **Spritemap → Funky**
+  - Sube `Animation.json`, `spritemap1.json`, `spritemap1.png` (y opcionalmente `anims.xml` / `anims.json`)
+  - Detecta automáticamente las animaciones del proyecto
+  - Exporta sus frames PNG por animación (estilo FNF) en un ZIP
+  - Exportación opcional a `.ase` si hay Aseprite CLI
+
+La UI se sirve desde el propio binario Rust; no hay servidor Python ni dependencias de Node.
 
 ## Estructura
 
 ```text
 Jarret_Corner2/
-├── Cargo.toml          # workspace
-├── core/               # librería Rust (lógica compartida, sin UI)
-│   └── src/lib.rs      # extract/rebuild FNMM + modelos de la app
-└── app/                # binario Rust (servidor + UI embebida)
-    ├── src/main.rs     # HTTP server + API
-    └── static/         # UI (HTML/CSS/JS) embebida en el binario
+├── Cargo.toml             # workspace
+├── core/                  # lógica Rust compartida (sin UI)
+│   └── src/fml.rs         # inspección, optimización y conversión FML/FMP
+├── spritemap/             # port Rust de Spritemap to Funky (MIT)
+│   ├── src/parser.rs      # Animation.json / spritemap1.json / anims.xml
+│   ├── src/render.rs      # composición de símbolos y frames
+│   ├── src/exporter.rs    # exportación de PNG / .ase
+│   └── src/service.rs     # análisis de proyecto + ZIP para la UI
+├── app/                   # binario Rust (servidor HTTP + UI embebida)
+│   ├── src/lib.rs         # rutas, jobs en segundo plano, sesiones
+│   └── static/            # UI (HTML/CSS/JS) embebida en el binario
+└── src-tauri/             # Tauri v2 para escritorio y Android
 ```
-
-## Por qué así
-
-- La **lógica** vive en `core/` (Rust puro). No depende de navegador ni de sistema de archivos.
-- La **UI** es web (HTML/CSS/JS) y la sirve el binario Rust. Así todo compila como un solo proyecto.
-- El mismo `core/` se puede reutilizar para:
-  - **Desktop/Mobile**: envolviendo esta UI + core con **Tauri v2** (un solo codebase para escritorio y Android/iOS).
-  - **Web/WASM**: compilando `core/` a `wasm-bindgen` (para GitHub Pages).
-
-> Nota sobre la UI: se usó UI web servida por Rust (en vez de Python) para que el núcleo y la app queden en un mismo codebase Rust y sea directo llevarlo a Tauri/escritorio/móvil.
 
 ## Ejecutar
 
@@ -33,10 +41,11 @@ Jarret_Corner2/
 cargo run -p corner_app
 ```
 
-Abre:
+Rutas:
 
-- `http://127.0.0.1:8000/` (Main)
-- `http://127.0.0.1:8000/fnmm` (FNMM-Descompacter)
+- `http://127.0.0.1:8000/` — Main
+- `http://127.0.0.1:8000/fml` — FMLDescompacter
+- `http://127.0.0.1:8000/spritemap` — Spritemap → Funky
 
 Puerto opcional:
 
@@ -46,29 +55,47 @@ PORT=3000 cargo run -p corner_app
 
 ## Nota (Termux / almacenamiento externo)
 
-Si el proyecto está en `/storage/...` (SD/almacenamiento compartido), los scripts de build pueden fallar con `Permission denied`. En ese caso compila con un target dir en almacenamiento interno:
+Si el proyecto está en `/storage/...` los scripts de build pueden fallar con `Permission denied`. Compila con un target dir en almacenamiento interno:
 
 ```bash
 CARGO_TARGET_DIR=/data/data/com.termux/files/usr/tmp/opencode/corner2-target cargo run -p corner_app
 ```
 
-## API (core expuesto)
+> Los perfiles `dev` están optimizados (`opt-level = 2`) para que la conversión de archivos grandes sea usable también en el APK de debug. En Android las sesiones del exportador usan la caché de la app (`JARRET_WORK_DIR`).
 
-- `GET /api/info` — info de la app y proyectos
-- `POST /api/fnmm/extract` — body: bytes del `.FNMM` → JSON con ZIP (base64) + `mapping.json`
-- `POST /api/fnmm/rebuild` — JSON `{ original_fnmm_base64, optimized_zip_base64 }` → FNMM reconstruido (base64)
+## API
+
+Todas las operaciones pesadas corren en un hilo aparte y exponen progreso.
+
+- `GET /api/info` — info de la app y herramientas
 - `POST /api/fml/inspect?name=...` — body: bytes `.FML`/`.FMP` → info (tipo, sprites, PNGs)
-- `POST /api/fml/optimize?name=...` — body: bytes `.FML`/`.FMP` → archivo optimizado (PNGs recomprimidos)
-- `POST /api/fml/convert?name=...&to=fmp|fml` — body: bytes del archivo → convertido a formato inverso
+- `POST /api/fml/optimize?name=...` — body: bytes → `{ "id": "job..." }`
+- `POST /api/fml/convert?name=...&to=fmp|fml` — body: bytes → `{ "id": "job..." }`
+- `GET /api/job/status?id=...` — `{ done, percent, stage, error, out_name }`
+- `GET /api/job/download?id=...` — descarga el resultado (binario)
+
+### Spritemap (sesiones en disco)
+
+- `POST /api/spritemap/new` → `{ id, files }`
+- `POST /api/spritemap/add?id=...&name=...` — body: archivo o ZIP → lista actualizada
+- `GET /api/spritemap/list?id=...`
+- `POST /api/spritemap/remove?id=...&name=...`
+- `POST /api/spritemap/clear?id=...`
+- `GET /api/spritemap/scan?id=...` — archivos detectados + lista de animaciones
+- `GET /api/spritemap/atlas?id=...` — PNG del atlas (vista previa)
+- `POST /api/spritemap/export?id=...` — `{ anims, export_frames, export_ase, aseprite_path, name }` → `{ id: "job..." }`
 
 ## APK (GitHub Actions)
 
-El repo incluye un proyecto **Tauri v2** (`src-tauri/`) y un workflow:
+Workflow: `.github/workflows/build-android.yml`
 
-- `.github/workflows/build-android.yml`
+Al hacer push a `main`/`master` (o ejecutarlo manualmente) compila el APK con Tauri v2 y lo sube como artifact:
 
-Al hacer push a `main`/`master` (o ejecutarlo manualmente en Actions), compila el APK y lo sube como artifact:
+- **Jarret-Corner-Tools-APK** → `Jarret-Corner-Tools.apk`
+- Nombre de app / package: **Jarret Corner Tools** (`com.jarretlabs.tools`)
 
-- **Jarret-Corner-Tools-APK** (nombre de app: **Jarret Corner Tools**)
+El workflow habilita tráfico HTTP local (`usesCleartextTraffic`) para que el WebView de Android pueda hablar con el servidor Rust en `127.0.0.1:8765`.
 
-El APK empaqueta el mismo core Rust + la UI web (mismo código).
+## Créditos
+
+- **Spritemap to Funky** — port Rust original de [TheJarret084/Spritemap-to-Funky](https://github.com/TheJarret084/Spritemap-to-Funky) (MIT). Este workspace reutiliza su núcleo de parseo/render/exportación bajo licencia MIT.

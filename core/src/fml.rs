@@ -124,11 +124,23 @@ fn write_all_entries_except_pngs(
     options: FileOptions,
     png_replacements: &BTreeMap<String, Vec<u8>>,
     logs: &mut Vec<String>,
+    progress: &mut dyn FnMut(u8, &str),
 ) -> Result<(u64, u64, usize), String> {
     let mut archive = ZipArchive::new(Cursor::new(src_bytes)).map_err(|e| format!("No se pudo abrir: {e}"))?;
     let mut original_png_bytes: u64 = 0;
     let mut optimized_png_bytes: u64 = 0;
     let mut png_count: usize = 0;
+    // pre-scan PNG count for progress
+    let total_pngs: usize = {
+        let mut a = ZipArchive::new(Cursor::new(src_bytes)).map_err(|e| format!("No se pudo abrir: {e}"))?;
+        let mut n = 0usize;
+        for i in 0..a.len() {
+            if let Ok(f) = a.by_index(i) {
+                if !f.is_dir() && lower(f.name()).ends_with(".png") { n += 1; }
+            }
+        }
+        n.max(1)
+    };
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).map_err(|e| format!("Error leyendo entrada: {e}"))?;
         if file.is_dir() { continue; }
@@ -138,6 +150,7 @@ fn write_all_entries_except_pngs(
 
         let out_data = if lower(&name).ends_with(".png") {
             png_count += 1;
+            progress(((png_count * 95 / total_pngs) as u8).min(95), &format!("Optimizando {name}"));
             original_png_bytes += data.len() as u64;
             if let Some(rep) = png_replacements.get(&name) {
                 optimized_png_bytes += rep.len() as u64;
@@ -181,6 +194,14 @@ fn recompress_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn optimize_package(bytes: &[u8], name: &str) -> Result<OptimizeResult, String> {
+    optimize_package_with(bytes, name, &mut |_, _| {})
+}
+
+pub fn optimize_package_with(
+    bytes: &[u8],
+    name: &str,
+    progress: &mut dyn FnMut(u8, &str),
+) -> Result<OptimizeResult, String> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("No se pudo abrir: {e}"))?;
     let kind = detect_kind(name, &mut archive);
     if kind != "FML" && kind != "FMP" {
@@ -190,9 +211,11 @@ pub fn optimize_package(bytes: &[u8], name: &str) -> Result<OptimizeResult, Stri
     let options = FileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut logs: Vec<String> = Vec::new();
     logs.push(format!("Tipo detectado: {kind}"));
+    progress(1, "Iniciando optimización");
 
     let (original_png_bytes, optimized_png_bytes, png_count) =
-        write_all_entries_except_pngs(bytes, &mut writer, options, &BTreeMap::new(), &mut logs)?;
+        write_all_entries_except_pngs(bytes, &mut writer, options, &BTreeMap::new(), &mut logs, progress)?;
+    progress(97, "Empaquetando archivo");
 
     let cursor = writer.finish().map_err(|e| format!("No se pudo finalizar: {e}"))?;
     let out_bytes = cursor.into_inner();
@@ -254,6 +277,15 @@ fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
 }
 
 pub fn fml_to_fmp(bytes: &[u8], name: &str) -> Result<ConvertResult, String> {
+    fml_to_fmp_with(bytes, name, &mut |_, _| {})
+}
+
+pub fn fml_to_fmp_with(
+    bytes: &[u8],
+    name: &str,
+    progress: &mut dyn FnMut(u8, &str),
+) -> Result<ConvertResult, String> {
+    progress(1, "Leyendo FML");
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("No se pudo abrir: {e}"))?;
     let kind = detect_kind(name, &mut archive);
     if kind != "FML" {
@@ -270,7 +302,9 @@ pub fn fml_to_fmp(bytes: &[u8], name: &str) -> Result<ConvertResult, String> {
 
     // load atlas pages
     let mut pages: Vec<RgbaImage> = Vec::new();
-    for p in &manifest.atlas.pages {
+    let page_total = manifest.atlas.pages.len().max(1);
+    for (pi, p) in manifest.atlas.pages.iter().enumerate() {
+        progress((2 + (pi * 8 / page_total)) as u8, &format!("Leyendo página atlas {} de {}", pi + 1, page_total));
         let path = if p.file.starts_with("sprites/") { p.file.clone() } else { format!("sprites/{}", p.file) };
         let mut a2 = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("No se pudo abrir: {e}"))?;
         let img = load_png_from_zip(&mut a2, &path)
@@ -301,7 +335,11 @@ pub fn fml_to_fmp(bytes: &[u8], name: &str) -> Result<ConvertResult, String> {
     }
 
     // convert sprites
+    let total_sprites = manifest.sprites.len().max(1);
+    let mut sprite_index: usize = 0;
     for (sprite_name, sprite) in &manifest.sprites {
+        sprite_index += 1;
+        progress(((sprite_index * 95 / total_sprites) as u8).min(95), &format!("Convirtiendo sprite {sprite_name}"));
         let mut data_entries: Vec<Value> = Vec::new();
         for (ai, anim) in sprite.animations.iter().enumerate() {
             let frame_count = anim.frames.len().max(1);
@@ -329,19 +367,12 @@ pub fn fml_to_fmp(bytes: &[u8], name: &str) -> Result<ConvertResult, String> {
                 }
                 let page = &pages[reg.page];
                 // copy region pixels into strip at (fi*fw + frame.x, frame.y)
-                for ry in 0..reg.height {
-                    for rx in 0..reg.width {
-                        let sx = reg.x + rx;
-                        let sy = reg.y + ry;
-                        if sx >= page.width() || sy >= page.height() { continue; }
-                        let dx_i = (fi as i64) * (fw as i64) + frame.x + (rx as i64);
-                        let dy_i = frame.y + (ry as i64);
-                        if dx_i < 0 || dy_i < 0 { continue; }
-                        let (dx, dy) = (dx_i as u32, dy_i as u32);
-                        if dx >= strip.width() || dy >= strip.height() { continue; }
-                        let px = page.get_pixel(sx, sy);
-                        strip.put_pixel(dx, dy, *px);
-                    }
+                let cw = reg.width.min(page.width().saturating_sub(reg.x));
+                let ch = reg.height.min(page.height().saturating_sub(reg.y));
+                if cw > 0 && ch > 0 {
+                    let src = image::imageops::crop_imm(page, reg.x, reg.y, cw, ch).to_image();
+                    let dx = (fi as i64) * (fw as i64) + frame.x;
+                    image::imageops::replace(&mut strip, &src, dx, frame.y);
                 }
             }
 
@@ -463,6 +494,15 @@ impl ShelfPacker {
 }
 
 pub fn fmp_to_fml(bytes: &[u8], name: &str) -> Result<ConvertResult, String> {
+    fmp_to_fml_with(bytes, name, &mut |_, _| {})
+}
+
+pub fn fmp_to_fml_with(
+    bytes: &[u8],
+    name: &str,
+    progress: &mut dyn FnMut(u8, &str),
+) -> Result<ConvertResult, String> {
+    progress(1, "Leyendo FMP");
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("No se pudo abrir: {e}"))?;
     let kind = detect_kind(name, &mut archive);
     if kind != "FMP" {
@@ -505,8 +545,12 @@ pub fn fmp_to_fml(bytes: &[u8], name: &str) -> Result<ConvertResult, String> {
         frame_h: Vec<u32>,
     }
     let mut builds: Vec<SpriteBuild> = Vec::new();
+    let total_sprites = sprite_names.len().max(1);
+    let mut sprite_index: usize = 0;
 
     for sname in &sprite_names {
+        sprite_index += 1;
+        progress(((sprite_index * 60 / total_sprites) as u8).min(60), &format!("Leyendo sprite {sname}"));
         let mut a = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("No se pudo abrir: {e}"))?;
         let sj_path = format!("sprites/{sname}/sprite.json");
         let sj_bytes = read_entry(&mut a, &sj_path)?;
@@ -527,15 +571,13 @@ pub fn fmp_to_fml(bytes: &[u8], name: &str) -> Result<ConvertResult, String> {
             let mut frames: Vec<RgbaImage> = Vec::new();
             for fi in 0..num {
                 let x0 = (fi as u32) * fw;
-                let mut frame: RgbaImage = ImageBuffer::from_pixel(fw, fh, image::Rgba([0,0,0,0]));
-                for y in 0..fh {
-                    for x in 0..fw {
-                        let sx = x0 + x;
-                        if sx < strip.width() && y < strip.height() {
-                            frame.put_pixel(x, y, *strip.get_pixel(sx, y));
-                        }
-                    }
-                }
+                let w = fw.min(strip.width().saturating_sub(x0));
+                let h = fh.min(strip.height());
+                let frame = if w > 0 && h > 0 {
+                    image::imageops::crop_imm(&strip, x0, 0, w, h).to_image()
+                } else {
+                    ImageBuffer::from_pixel(1, 1, image::Rgba([0, 0, 0, 0]))
+                };
                 frames.push(frame);
             }
             frame_w.push(fw);
@@ -558,20 +600,16 @@ pub fn fmp_to_fml(bytes: &[u8], name: &str) -> Result<ConvertResult, String> {
     // map (s, a, f) -> region index
     let mut region_map: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
 
+    let total_builds = builds.len().max(1);
+    let mut build_index: usize = 0;
     for (si, b) in builds.iter().enumerate() {
+        build_index += 1;
+        progress((60 + (build_index * 35 / total_builds)) as u8, &format!("Empaquetando {}", b.name));
         for (ai, frames) in b.frames_per_anim.iter().enumerate() {
             for (fi, frame) in frames.iter().enumerate() {
                 let (p, x, y) = packer.place(frame.width(), frame.height());
-                // blit
-                for yy in 0..frame.height() {
-                    for xx in 0..frame.width() {
-                        let px = *frame.get_pixel(xx, yy);
-                        let page = &mut packer.pages[p];
-                        if x+xx < page.width() && y+yy < page.height() {
-                            page.put_pixel(x+xx, y+yy, px);
-                        }
-                    }
-                }
+                let page = &mut packer.pages[p];
+                image::imageops::replace(page, frame, x as i64, y as i64);
                 let rindex = regions.len();
                 regions.push(RegionInfo { page: p, x, y, width: frame.width(), height: frame.height() });
                 region_map.insert((si, ai, fi), rindex);

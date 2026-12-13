@@ -5,6 +5,10 @@ on:
   push:
     branches: [ main, master ]
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-android:
     runs-on: ubuntu-latest
@@ -61,6 +65,20 @@ jobs:
         env:
           NDK_HOME: ${{ env.NDK_HOME }}
 
+      - name: Allow localhost HTTP in Android WebView
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          path = pathlib.Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          text = path.read_text()
+          if "usesCleartextTraffic" not in text:
+              text = re.sub(r"<application\b", '<application android:usesCleartextTraffic="true"', text, count=1)
+          if "android.permission.INTERNET" not in text:
+              text = text.replace("<application", '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          path.write_text(text)
+          print(text)
+          PY
+
       - name: Build APK (debug)
         run: cargo tauri android build --apk --debug
         env:
@@ -69,12 +87,20 @@ jobs:
       - name: Collect APK
         run: |
           mkdir -p dist-apk
-          find src-tauri/gen/android -name "*.apk" -type f -exec cp {} dist-apk/ \;
+          APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -type f 2>/dev/null | sort | head -1)"
+          if [ -z "$APK" ]; then
+            APK="$(find src-tauri/gen/android -name '*.apk' -type f | sort | head -1)"
+          fi
+          if [ -z "$APK" ]; then
+            echo "No APK found"; exit 1
+          fi
+          echo "Using $APK"
+          cp "$APK" dist-apk/Jarret-Corner-Tools.apk
           ls -lah dist-apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Jarret-Corner-Tools-APK
-          path: dist-apk/*.apk
+          path: dist-apk/Jarret-Corner-Tools.apk
           if-no-files-found: error

@@ -1,7 +1,16 @@
 [workspace]
-members = ["core", "app", "src-tauri"]
+members = ["core", "spritemap", "app", "src-tauri"]
 resolver = "2"
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+
+# Debug builds are what the Android APK workflow produces. Optimize them so
+# image-heavy tools (FML conversion, atlas packing) are usable on phones.
+[profile.dev]
+opt-level = 2
+debug = 1
+
+[profile.dev.build-override]
+opt-level = 2
