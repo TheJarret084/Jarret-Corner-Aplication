@@ -45,5 +45,11 @@ pub fn projects() -> Vec<ProjectInfo> {
             description: "Convierte spritemaps (Animation.json + spritemap1) en frames PNG por animación, listo para Funky.".to_string(),
             route: "/spritemap".to_string(),
         },
+        ProjectInfo {
+            id: "packer".to_string(),
+            title: "Funkier Pacher".to_string(),
+            description: "Empaqueta ZIP de frames o PNG + atlas en cintas PNG/WebP para Funky, y descompone SpriteFrames de Godot (.tres/.res).".to_string(),
+            route: "/packer".to_string(),
+        },
     ]
 }

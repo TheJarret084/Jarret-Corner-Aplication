@@ -7,14 +7,13 @@
     "frontendDist": "../app/static"
   },
   "app": {
-    "withGlobalTauri": false,
+    "withGlobalTauri": true,
     "windows": [
       {
         "title": "Jarret Corner Tools",
         "width": 1100,
         "height": 800,
-        "resizable": true,
-        "url": "http://127.0.0.1:8765/"
+        "resizable": true
       }
     ],
     "security": {

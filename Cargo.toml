@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "spritemap", "app", "src-tauri"]
+members = ["core", "spritemap", "packer", "app", "src-tauri"]
 resolver = "2"
 
 [workspace.package]

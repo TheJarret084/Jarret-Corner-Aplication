@@ -181,8 +181,13 @@ fn session_dir(id: &str) -> Option<PathBuf> {
 }
 
 fn create_session() -> Result<(String, PathBuf), String> {
+    create_session_in("spritemap")
+}
+
+/// Crea una sesión en una subcarpeta concreta (spritemap, packer...).
+fn create_session_in(kind: &str) -> Result<(String, PathBuf), String> {
     let id = new_id("ses");
-    let dir = work_root().join("spritemap").join(&id);
+    let dir = work_root().join(kind).join(&id);
     fs::create_dir_all(&dir).map_err(|e| format!("No pude crear la sesión: {e}"))?;
     sessions().inner.lock().unwrap().insert(id.clone(), dir.clone());
     Ok((id, dir))
@@ -403,6 +408,100 @@ fn default_true() -> bool {
 }
 
 /* ------------------------------------------------------------------ */
+/* Funkier-Pacher!                                                     */
+/* ------------------------------------------------------------------ */
+
+/// En el packer guardamos los archivos tal cual llegan (un ZIP completo o las
+/// piezas sueltas: imagen, datos de atlas, .tres/.res).
+fn handle_packer_add(dir: &Path, name: &str, body: Vec<u8>) -> Result<Vec<String>, String> {
+    let file_name = base_name(name);
+    if file_name.is_empty() {
+        return Err("Nombre de archivo inválido.".into());
+    }
+    fs::write(dir.join(&file_name), body).map_err(|e| format!("No pude guardar {file_name}: {e}"))?;
+    Ok(list_session_files(dir))
+}
+
+/// Ruta segura dentro de la sesión (solo el basename, sin traversal).
+fn session_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let clean = base_name(name);
+    if clean.is_empty() {
+        return Err("Falta indicar un archivo.".into());
+    }
+    let path = dir.join(&clean);
+    if !path.is_file() {
+        return Err(format!("No encontré «{clean}» en la sesión."));
+    }
+    Ok(path)
+}
+
+fn strip_any_ext(name: &str) -> String {
+    let base = base_name(name);
+    match base.rsplit_once('.') {
+        Some((stem, _ext)) if !stem.is_empty() => stem.to_string(),
+        _ => base,
+    }
+}
+
+fn sanitize_output_name(value: &str, fallback: &str) -> String {
+    let base = strip_any_ext(value.trim());
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim().to_string();
+    if cleaned.is_empty() {
+        fallback.to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Nombre final del ZIP: si el usuario escribe uno, se respeta (sin duplicar
+/// prefijos); si no, se usa el prefijo del modo + el nombre del archivo.
+fn output_zip_name(custom: &str, prefix: &str, fallback_stem: &str) -> String {
+    if custom.trim().is_empty() {
+        format!("{prefix}{fallback_stem}.zip")
+    } else {
+        format!("{}.zip", sanitize_output_name(custom, "packer"))
+    }
+}
+
+#[derive(Deserialize)]
+struct PackerExportRequest {
+    /// `zip` (cintas desde ZIP de frames), `atlas` (PNG + datos) o `godot`.
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    zip: String,
+    #[serde(default)]
+    image: String,
+    #[serde(default)]
+    data: String,
+    #[serde(default)]
+    sprite_frames: String,
+    #[serde(default = "default_scale")]
+    scale: f32,
+    #[serde(default)]
+    remove_duplicates: bool,
+    #[serde(default)]
+    name: String,
+}
+
+fn default_scale() -> f32 {
+    1.0
+}
+
+type PackerWork =
+    Box<dyn FnOnce(&mut dyn FnMut(u8, &str)) -> Result<Vec<u8>, String> + Send + 'static>;
+
+/* ------------------------------------------------------------------ */
 /* Server                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -420,6 +519,7 @@ pub fn run_server(port: u16) {
     println!("  - Main:            http://{addr}/");
     println!("  - FMLDescompacter: http://{addr}/fml");
     println!("  - Spritemap:       http://{addr}/spritemap");
+    println!("  - Funkier Pacher:  http://{addr}/packer");
     println!("Ctrl+C para detener.");
 
     for mut request in server.incoming_requests() {
@@ -431,7 +531,8 @@ pub fn run_server(port: u16) {
             (&Method::Get, "/")
             | (&Method::Get, "/index.html")
             | (&Method::Get, "/fml")
-            | (&Method::Get, "/spritemap") => respond_html(INDEX_HTML),
+            | (&Method::Get, "/spritemap")
+            | (&Method::Get, "/packer") => respond_html(INDEX_HTML),
             (&Method::Get, "/style.css") => respond_bytes(200, "text/css; charset=utf-8", STYLE_CSS.as_bytes().to_vec()),
             (&Method::Get, "/app.js") => respond_bytes(200, "application/javascript; charset=utf-8", APP_JS.as_bytes().to_vec()),
             (&Method::Get, "/api/info") => {
@@ -625,6 +726,197 @@ pub fn run_server(port: u16) {
                                     )
                                 });
                                 respond_json(200, &serde_json::json!({ "id": job_id }))
+                            }
+                        },
+                    },
+                }
+            }
+
+            /* ---------------- Funkier-Pacher! ---------------- */
+            (&Method::Post, "/api/packer/new") => match create_session_in("packer") {
+                Ok((id, _)) => respond_json(200, &serde_json::json!({ "id": id, "files": Vec::<String>::new() })),
+                Err(err) => respond_json(500, &ErrorResponse { error: err }),
+            },
+            (&Method::Post, "/api/packer/add") => {
+                let id = query_param(&url, "id").unwrap_or_default();
+                let name = query_param(&url, "name").unwrap_or_else(|| "archivo.bin".into());
+                match session_dir(&id) {
+                    None => respond_json(404, &ErrorResponse { error: "Sesión no encontrada.".into() }),
+                    Some(dir) => match read_body(&mut request).and_then(|body| handle_packer_add(&dir, &name, body)) {
+                        Ok(files) => respond_json(
+                            200,
+                            &serde_json::json!({ "files": files, "count": files.len() }),
+                        ),
+                        Err(err) => respond_json(400, &ErrorResponse { error: err }),
+                    },
+                }
+            }
+            (&Method::Get, "/api/packer/list") => {
+                let id = query_param(&url, "id").unwrap_or_default();
+                match session_dir(&id) {
+                    Some(dir) => {
+                        let files = list_session_files(&dir);
+                        respond_json(200, &serde_json::json!({ "files": files, "count": files.len() }))
+                    }
+                    None => respond_json(404, &ErrorResponse { error: "Sesión no encontrada.".into() }),
+                }
+            }
+            (&Method::Post, "/api/packer/remove") => {
+                let id = query_param(&url, "id").unwrap_or_default();
+                let name = query_param(&url, "name").unwrap_or_default();
+                match session_dir(&id) {
+                    Some(dir) => {
+                        let target = dir.join(base_name(&name));
+                        if target.is_file() {
+                            let _ = fs::remove_file(target);
+                        }
+                        let files = list_session_files(&dir);
+                        respond_json(200, &serde_json::json!({ "files": files, "count": files.len() }))
+                    }
+                    None => respond_json(404, &ErrorResponse { error: "Sesión no encontrada.".into() }),
+                }
+            }
+            (&Method::Post, "/api/packer/clear") => {
+                let id = query_param(&url, "id").unwrap_or_default();
+                match session_dir(&id) {
+                    Some(dir) => {
+                        for name in list_session_files(&dir) {
+                            let _ = fs::remove_file(dir.join(name));
+                        }
+                        respond_json(200, &serde_json::json!({ "files": Vec::<String>::new(), "count": 0 }))
+                    }
+                    None => respond_json(404, &ErrorResponse { error: "Sesión no encontrada.".into() }),
+                }
+            }
+            (&Method::Post, "/api/packer/export") => {
+                let id = query_param(&url, "id").unwrap_or_default();
+                match read_body(&mut request) {
+                    Err(err) => respond_json(400, &ErrorResponse { error: err }),
+                    Ok(body) => match serde_json::from_slice::<PackerExportRequest>(&body) {
+                        Err(e) => respond_json(400, &ErrorResponse { error: format!("Solicitud inválida: {e}") }),
+                        Ok(req) => match session_dir(&id) {
+                            None => respond_json(404, &ErrorResponse { error: "Sesión no encontrada.".into() }),
+                            Some(dir) => {
+                                let mode = req.mode.trim().to_ascii_lowercase();
+                                let scale = req.scale.clamp(0.25, 1.0);
+                                let remove_duplicates = req.remove_duplicates;
+                                let custom_name = req.name.trim().to_string();
+
+                                let prepared = (|| -> Result<(String, PackerWork), String> {
+                                    match mode.as_str() {
+                                        "zip" => {
+                                            let zip_path = session_file(&dir, &req.zip)?;
+                                            let zip_name = base_name(&req.zip);
+                                            let out_name = output_zip_name(
+                                                &custom_name,
+                                                "TJ-",
+                                                &strip_any_ext(&zip_name),
+                                            );
+                                            let work: PackerWork = Box::new(move |progress| {
+                                                let bytes = fs::read(&zip_path)
+                                                    .map_err(|e| format!("No pude leer el ZIP: {e}"))?;
+                                                funkier_packer::service::pack_frames_zip(
+                                                    &bytes,
+                                                    &zip_name,
+                                                    scale,
+                                                    remove_duplicates,
+                                                    progress,
+                                                )
+                                                .map(|r| r.zip)
+                                            });
+                                            Ok((out_name, work))
+                                        }
+                                        "atlas" => {
+                                            let image_path = session_file(&dir, &req.image)?;
+                                            let data_path = session_file(&dir, &req.data)?;
+                                            let image_name = base_name(&req.image);
+                                            let data_name = base_name(&req.data);
+                                            let out_name = output_zip_name(
+                                                &custom_name,
+                                                "TJ_",
+                                                &strip_any_ext(&image_name),
+                                            );
+                                            let work: PackerWork = Box::new(move |progress| {
+                                                let image = fs::read(&image_path)
+                                                    .map_err(|e| format!("No pude leer la imagen: {e}"))?;
+                                                let data = fs::read(&data_path)
+                                                    .map_err(|e| format!("No pude leer los datos del atlas: {e}"))?;
+                                                funkier_packer::service::pack_atlas(
+                                                    &image,
+                                                    &image_name,
+                                                    &data,
+                                                    &data_name,
+                                                    scale,
+                                                    remove_duplicates,
+                                                    progress,
+                                                )
+                                                .map(|r| r.zip)
+                                            });
+                                            Ok((out_name, work))
+                                        }
+                                        "godot" => {
+                                            if !req.zip.trim().is_empty() {
+                                                let zip_path = session_file(&dir, &req.zip)?;
+                                                let zip_name = base_name(&req.zip);
+                                                let out_name = output_zip_name(
+                                                    &custom_name,
+                                                    "TJ-godot-",
+                                                    &strip_any_ext(&zip_name),
+                                                );
+                                                let work: PackerWork = Box::new(move |progress| {
+                                                    let bytes = fs::read(&zip_path)
+                                                        .map_err(|e| format!("No pude leer el ZIP: {e}"))?;
+                                                    funkier_packer::service::pack_godot_zip(
+                                                        &bytes,
+                                                        &zip_name,
+                                                        scale,
+                                                        remove_duplicates,
+                                                        progress,
+                                                    )
+                                                    .map(|r| r.zip)
+                                                });
+                                                Ok((out_name, work))
+                                            } else {
+                                                let frames_path = session_file(&dir, &req.sprite_frames)?;
+                                                let image_path = session_file(&dir, &req.image)?;
+                                                let frames_name = base_name(&req.sprite_frames);
+                                                let out_name = output_zip_name(
+                                                    &custom_name,
+                                                    "TJ-godot-",
+                                                    &strip_any_ext(&frames_name),
+                                                );
+                                                let work: PackerWork = Box::new(move |progress| {
+                                                    let frames = fs::read(&frames_path)
+                                                        .map_err(|e| format!("No pude leer el SpriteFrames: {e}"))?;
+                                                    let image = fs::read(&image_path)
+                                                        .map_err(|e| format!("No pude leer la imagen: {e}"))?;
+                                                    funkier_packer::service::pack_godot_single(
+                                                        &image,
+                                                        &frames,
+                                                        &frames_name,
+                                                        scale,
+                                                        remove_duplicates,
+                                                        progress,
+                                                    )
+                                                    .map(|r| r.zip)
+                                                });
+                                                Ok((out_name, work))
+                                            }
+                                        }
+                                        other => Err(format!(
+                                            "Modo «{other}» inválido. Usa zip, atlas o godot."
+                                        )),
+                                    }
+                                })();
+
+                                match prepared {
+                                    Err(err) => respond_json(400, &ErrorResponse { error: err }),
+                                    Ok((out_name, work)) => {
+                                        let (job_id, state) = new_job(out_name, "zip".to_string());
+                                        spawn_job(state, work);
+                                        respond_json(200, &serde_json::json!({ "id": job_id }))
+                                    }
+                                }
                             }
                         },
                     },

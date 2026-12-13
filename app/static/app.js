@@ -6,12 +6,14 @@
   // relativas. Si Tauri carga los assets embebidos, apunta al servidor Rust.
   const isLocalBackend = (location.hostname === '127.0.0.1' || location.hostname === 'localhost') && location.port !== '';
   const API_BASE = isLocalBackend ? '' : 'http://127.0.0.1:8765';
+  const TAURI = window.__TAURI__;
+  const inTauri = !!(TAURI && TAURI.core && typeof TAURI.core.invoke === 'function');
   const $ = (id) => document.getElementById(id);
 
   /* ------------------------------------------------------------------ */
   /* Router                                                              */
   /* ------------------------------------------------------------------ */
-  const VIEWS = { '/': 'view-main', '/fml': 'view-fml', '/spritemap': 'view-spritemap' };
+  const VIEWS = { '/': 'view-main', '/fml': 'view-fml', '/spritemap': 'view-spritemap', '/packer': 'view-packer' };
 
   function showRoute(path) {
     if (!VIEWS[path]) path = '/';
@@ -69,8 +71,37 @@
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
   }
 
+  /** Abre una URL fuera del WebView (navegador del sistema). */
+  function openExternal(url) {
+    if (inTauri) return TAURI.core.invoke('open_external', { url });
+    window.open(url, '_blank');
+    return Promise.resolve();
+  }
+
+  /** Enlace de descarga directa que funciona también en el WebView de Tauri. */
+  function makeDownloadLink(url, name) {
+    const link = document.createElement('a');
+    link.className = 'btn ghost';
+    link.textContent = 'Abrir enlace directo';
+    link.href = url;
+    link.download = name;
+    if (inTauri) {
+      link.addEventListener('click', (e) => {
+        e.preventDefault();
+        openExternal(url).catch((err) => alert('No se pudo abrir el navegador: ' + err.message));
+      });
+    }
+    return link;
+  }
+
   function downloadJob(id, name) {
-    return fetch(API_BASE + '/api/job/download?id=' + encodeURIComponent(id))
+    const url = API_BASE + '/api/job/download?id=' + encodeURIComponent(id);
+    // En Android/WebView las descargas blob: no existen fuera del WebView.
+    // Abrimos el enlace HTTP en el navegador del sistema para que lo guarde.
+    if (inTauri) {
+      return openExternal(url).then(() => null);
+    }
+    return fetch(url)
       .then((res) => {
         if (!res.ok) {
           return res.json().then((d) => { throw new Error(d.error || 'No se pudo descargar'); });
@@ -81,6 +112,70 @@
         saveBlob(blob, name);
         return blob.size;
       });
+  }
+
+  function downloadLog(name, size, log) {
+    if (size === null) log(`Descarga abierta en el navegador: ${name}`);
+    else log(`Descargado: ${name} (${formatBytes(size)})`);
+  }
+
+  /**
+   * Selector de archivos robusto para Android WebView:
+   * el input real queda oculto y el toque/teclado del recuadro lo dispara.
+   * Usamos `accept="*/*"` y validamos la extensión en JS porque algunos
+   * gestores de archivos de Android ocultan las extensiones desconocidas
+   * (.fml, .fmp, .tres...).
+   */
+  function bindPicker(zoneId, inputId, onFiles, validate) {
+    const zone = $(zoneId);
+    const input = $(inputId);
+    if (!zone || !input) return;
+
+    const open = (e) => {
+      if (e.target === input) return;
+      e.preventDefault();
+      input.click();
+    };
+    zone.addEventListener('click', open);
+    zone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') open(e);
+    });
+
+    input.addEventListener('change', () => {
+      const files = Array.from(input.files || []);
+      input.value = '';
+      if (!files.length) return;
+      if (validate) {
+        const bad = files.filter((f) => !validate(f));
+        if (bad.length) {
+          alert('Archivo no válido: ' + bad.map((f) => f.name).join(', '));
+          return;
+        }
+      }
+      onFiles(files);
+    });
+
+    zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
+    zone.addEventListener('dragleave', () => zone.classList.remove('over'));
+    zone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      zone.classList.remove('over');
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      if (!files.length) return;
+      if (validate) {
+        const bad = files.filter((f) => !validate(f));
+        if (bad.length) {
+          alert('Archivo no válido: ' + bad.map((f) => f.name).join(', '));
+          return;
+        }
+      }
+      onFiles(files);
+    });
+  }
+
+  function fileExt(name) {
+    const lower = (name || '').toLowerCase();
+    return lower.includes('.') ? lower.split('.').pop() : '';
   }
 
   /* ------------------------------------------------------------------ */
@@ -220,9 +315,20 @@
   let fmlBusy = false;
   fmlUi.onCancel = () => setFmlBusy(false);
 
+  let fmlSelectedFile = null;
+
   function getFmlFile() {
-    const input = $('fmlFile');
-    return input && input.files ? input.files[0] : null;
+    return fmlSelectedFile;
+  }
+
+  function setFmlSelected(file) {
+    fmlSelectedFile = file || null;
+    if ($('fmlFileName')) {
+      $('fmlFileName').textContent = fmlSelectedFile
+        ? `${fmlSelectedFile.name} · ${formatBytes(fmlSelectedFile.size)}`
+        : 'Selecciona un .FML o .FMP';
+    }
+    if ($('fmlResultCard')) $('fmlResultCard').classList.add('hidden');
   }
 
   function logFml(line) {
@@ -254,26 +360,15 @@
     btn.textContent = 'Descargar ' + name;
     btn.addEventListener('click', () => {
       downloadJob(downloadId, name)
-        .then((size) => logFml(`Descargado: ${name} (${formatBytes(size)})`))
+        .then((size) => downloadLog(name, size, logFml))
         .catch((e) => logFml('Error descargando: ' + e.message));
     });
-    const link = document.createElement('a');
-    link.className = 'btn ghost';
-    link.textContent = 'Abrir enlace directo';
-    link.href = API_BASE + '/api/job/download?id=' + encodeURIComponent(downloadId);
-    link.download = name;
     box.appendChild(info);
     box.appendChild(btn);
-    box.appendChild(link);
+    box.appendChild(makeDownloadLink(API_BASE + '/api/job/download?id=' + encodeURIComponent(downloadId), name));
   }
 
-  if ($('fmlFile')) {
-    $('fmlFile').addEventListener('change', () => {
-      const f = getFmlFile();
-      $('fmlFileName').textContent = f ? `${f.name} · ${formatBytes(f.size)}` : 'Selecciona un .FML o .FMP';
-      if ($('fmlResultCard')) $('fmlResultCard').classList.add('hidden');
-    });
-  }
+  bindPicker('fmlDrop', 'fmlFile', (files) => setFmlSelected(files[0]), (f) => ['fml', 'fmp'].includes(fileExt(f.name)));
   if ($('fmlClearLog')) $('fmlClearLog').addEventListener('click', () => { fmlLogEl.textContent = 'Esperando acción…'; });
 
   if ($('fmlInspectBtn')) $('fmlInspectBtn').addEventListener('click', async () => {
@@ -384,6 +479,12 @@
     });
     const count = $('pkCount');
     if (count) count.textContent = pkFiles.length + (pkFiles.length === 1 ? ' archivo' : ' archivos');
+    const title = $('pkDropTitle');
+    if (title) {
+      title.textContent = pkFiles.length
+        ? 'Agrega más archivos (uno por uno)'
+        : 'Agrega los archivos del spritemap';
+    }
   }
 
   function setChip(id, ok) {
@@ -536,21 +637,12 @@
       .catch((e) => { logPk('Error analizando: ' + e.message); resetScan(); });
   }
 
-  if ($('pkFiles')) {
-    $('pkFiles').addEventListener('change', (e) => {
-      addPkFiles(e.target.files);
-      e.target.value = '';
-    });
-  }
-  if ($('pkDrop')) {
-    $('pkDrop').addEventListener('dragover', (e) => { e.preventDefault(); $('pkDrop').classList.add('over'); });
-    $('pkDrop').addEventListener('dragleave', () => $('pkDrop').classList.remove('over'));
-    $('pkDrop').addEventListener('drop', (e) => {
-      e.preventDefault();
-      $('pkDrop').classList.remove('over');
-      addPkFiles(e.dataTransfer.files);
-    });
-  }
+  bindPicker(
+    'pkDrop',
+    'pkFiles',
+    (files) => addPkFiles(files),
+    (f) => ['json', 'png', 'xml', 'zip'].includes(fileExt(f.name))
+  );
   if ($('pkClear')) $('pkClear').addEventListener('click', () => {
     if (!pkSession) { pkFiles = []; renderPkList(); resetScan(); return; }
     fetch(API_BASE + '/api/spritemap/clear?id=' + encodeURIComponent(pkSession), { method: 'POST' })
@@ -621,22 +713,287 @@
           btn.textContent = 'Descargar ' + status.out_name;
           btn.addEventListener('click', () => {
             downloadJob(id, status.out_name)
-              .then((size) => logPk(`Descargado ${status.out_name} (${formatBytes(size)})`))
+              .then((size) => downloadLog(status.out_name, size, logPk))
               .catch((e) => logPk('Error descargando: ' + e.message));
           });
-          const link = document.createElement('a');
-          link.className = 'btn ghost';
-          link.textContent = 'Abrir enlace directo';
-          link.href = API_BASE + '/api/job/download?id=' + encodeURIComponent(id);
-          link.download = status.out_name;
           box.appendChild(info);
           box.appendChild(btn);
-          box.appendChild(link);
+          box.appendChild(makeDownloadLink(API_BASE + '/api/job/download?id=' + encodeURIComponent(id), status.out_name));
           logPk('Listo: ' + status.out_name);
           setPkBusy(false);
         });
       })
       .catch((e) => { pkUi.fail(e.message); logPk('Error: ' + e.message); setPkBusy(false); });
+  });
+
+  /* ------------------------------------------------------------------ */
+  /* Funkier Pacher                                                      */
+  /* ------------------------------------------------------------------ */
+  const fpUi = makeJobUI('fp');
+  const fpLogEl = $('fpLog');
+  let fpSession = null;
+  let fpFiles = [];
+  let fpMode = 'zip';
+  let fpBusy = false;
+  fpUi.onCancel = () => setFpBusy(false);
+
+  const FP_TITLES = {
+    zip: 'fpZipName',
+    image: 'fpImageName',
+    data: 'fpDataName',
+    sprite_frames: 'fpTresName',
+    godot_image: 'fpGodotImageName',
+    godot_zip: 'fpGodotZipName',
+  };
+  const FP_DEFAULT_TITLES = {
+    fpZipName: 'Selecciona un ZIP de frames',
+    fpImageName: 'Selecciona la imagen del atlas',
+    fpDataName: 'Selecciona los datos del atlas',
+    fpTresName: 'Selecciona el SpriteFrames (.tres/.res)',
+    fpGodotImageName: 'Imagen del atlas del SpriteFrames',
+    fpGodotZipName: '…o un ZIP con .tres/.res + imágenes',
+  };
+
+  function emptyFpRoles() {
+    return { zip: '', image: '', data: '', sprite_frames: '', godot_image: '', godot_zip: '' };
+  }
+  let fpRoles = emptyFpRoles();
+
+  function logFp(line) {
+    if (!fpLogEl) return;
+    if (fpLogEl.textContent === 'Esperando acción…') fpLogEl.textContent = '';
+    const t = new Date().toLocaleTimeString();
+    fpLogEl.textContent += `[${t}] ${line}\n`;
+    fpLogEl.scrollTop = fpLogEl.scrollHeight;
+  }
+
+  function setFpBusy(busy) {
+    fpBusy = busy;
+    ['fpBuild', 'fpClear'].forEach((id) => {
+      const b = $(id); if (b) b.disabled = busy;
+    });
+  }
+
+  function resetFpTitles() {
+    Object.entries(FP_DEFAULT_TITLES).forEach(([id, text]) => {
+      const el = $(id); if (el) el.textContent = text;
+    });
+    Object.entries(FP_TITLES).forEach(([role, id]) => {
+      if (fpRoles[role]) {
+        const el = $(id); if (el) el.textContent = fpRoles[role];
+      }
+    });
+  }
+
+  function setFpMode(mode) {
+    fpMode = ['zip', 'atlas', 'godot'].includes(mode) ? mode : 'zip';
+    document.querySelectorAll('#fpModes .tab').forEach((t) => {
+      t.classList.toggle('active', t.dataset.pmode === fpMode);
+    });
+    const panels = { zip: 'fpModeZip', atlas: 'fpModeAtlas', godot: 'fpModeGodot' };
+    Object.entries(panels).forEach(([key, id]) => {
+      const el = $(id); if (el) el.classList.toggle('hidden', key !== fpMode);
+    });
+  }
+
+  function renderFpList() {
+    const list = $('fpList');
+    if (!list) return;
+    list.innerHTML = '';
+    fpFiles.forEach((name) => {
+      const row = document.createElement('div');
+      row.className = 'file-row';
+      const label = document.createElement('span');
+      label.textContent = name;
+      label.title = name;
+      const rm = document.createElement('button');
+      rm.className = 'file-remove';
+      rm.textContent = '✕';
+      rm.title = 'Quitar';
+      rm.addEventListener('click', () => removeFpFile(name));
+      row.appendChild(label);
+      row.appendChild(rm);
+      list.appendChild(row);
+    });
+    const count = $('fpCount');
+    if (count) count.textContent = fpFiles.length + (fpFiles.length === 1 ? ' archivo' : ' archivos');
+  }
+
+  function ensureFpSession() {
+    if (fpSession) return Promise.resolve(fpSession);
+    return fetch(API_BASE + '/api/packer/new', { method: 'POST' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d.id) throw new Error(d.error || 'No se pudo crear la sesión');
+        fpSession = d.id;
+        fpFiles = d.files || [];
+        renderFpList();
+        return fpSession;
+      });
+  }
+
+  function addFpFile(file, role, titleId) {
+    if (!file) return;
+    ensureFpSession().then((sid) => {
+      logFp(`Subiendo ${file.name} (${formatBytes(file.size)})…`);
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', API_BASE + '/api/packer/add?id=' + encodeURIComponent(sid) + '&name=' + encodeURIComponent(file.name));
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.onload = () => {
+        let d = {};
+        try { d = JSON.parse(xhr.responseText); } catch (_) {}
+        if (xhr.status >= 200 && xhr.status < 300) {
+          fpFiles = d.files || fpFiles;
+          fpRoles[role] = file.name;
+          renderFpList();
+          const title = $(titleId);
+          if (title) title.textContent = `${file.name} · ${formatBytes(file.size)}`;
+          logFp(`Agregado: ${file.name}`);
+        } else {
+          const msg = d.error || ('HTTP ' + xhr.status);
+          logFp(`Error con ${file.name}: ${msg}`);
+          alert(msg);
+        }
+      };
+      xhr.onerror = () => {
+        logFp(`Error de red con ${file.name}`);
+        alert('Error de red al subir el archivo.');
+      };
+      readFile(file)
+        .then((b) => xhr.send(b))
+        .catch((e) => { logFp(e.message); alert(e.message); });
+    }).catch((e) => { logFp('Error creando sesión: ' + e.message); alert(e.message); });
+  }
+
+  function removeFpFile(name) {
+    const finish = (files) => {
+      fpFiles = files || [];
+      Object.keys(fpRoles).forEach((k) => { if (fpRoles[k] === name) fpRoles[k] = ''; });
+      resetFpTitles();
+      renderFpList();
+      logFp(`Quitado: ${name}`);
+    };
+    if (!fpSession) { finish(fpFiles.filter((f) => f !== name)); return; }
+    fetch(API_BASE + '/api/packer/remove?id=' + encodeURIComponent(fpSession) + '&name=' + encodeURIComponent(name), { method: 'POST' })
+      .then((r) => r.json())
+      .then((d) => finish(d.files))
+      .catch((e) => logFp('Error quitando archivo: ' + e.message));
+  }
+
+  const fpIsImage = (f) => ['png', 'jpg', 'jpeg', 'webp'].includes(fileExt(f.name));
+  const fpIsZip = (f) => fileExt(f.name) === 'zip';
+  const fpIsData = (f) => ['xml', 'json', 'plist', 'atlas', 'fnt', 'txt'].includes(fileExt(f.name));
+  const fpIsTres = (f) => ['tres', 'res'].includes(fileExt(f.name));
+
+  bindPicker('fpZipDrop', 'fpZipInput', (files) => addFpFile(files[0], 'zip', 'fpZipName'), fpIsZip);
+  bindPicker('fpImageDrop', 'fpImageInput', (files) => addFpFile(files[0], 'image', 'fpImageName'), fpIsImage);
+  bindPicker('fpDataDrop', 'fpDataInput', (files) => addFpFile(files[0], 'data', 'fpDataName'), fpIsData);
+  bindPicker('fpTresDrop', 'fpTresInput', (files) => addFpFile(files[0], 'sprite_frames', 'fpTresName'), fpIsTres);
+  bindPicker('fpGodotImageDrop', 'fpGodotImageInput', (files) => addFpFile(files[0], 'godot_image', 'fpGodotImageName'), fpIsImage);
+  bindPicker('fpGodotZipDrop', 'fpGodotZipInput', (files) => addFpFile(files[0], 'godot_zip', 'fpGodotZipName'), fpIsZip);
+
+  document.querySelectorAll('#fpModes .tab').forEach((tab) => {
+    tab.addEventListener('click', () => setFpMode(tab.dataset.pmode));
+  });
+  setFpMode('zip');
+
+  if ($('fpScale')) {
+    $('fpScale').addEventListener('input', () => {
+      if ($('fpScaleOut')) $('fpScaleOut').textContent = Number($('fpScale').value).toFixed(2) + '×';
+    });
+  }
+
+  if ($('fpClear')) $('fpClear').addEventListener('click', () => {
+    const finish = (files) => {
+      fpFiles = files || [];
+      fpRoles = emptyFpRoles();
+      resetFpTitles();
+      renderFpList();
+      logFp('Lista vaciada.');
+    };
+    if (!fpSession) { finish([]); return; }
+    fetch(API_BASE + '/api/packer/clear?id=' + encodeURIComponent(fpSession), { method: 'POST' })
+      .then((r) => r.json())
+      .then((d) => finish(d.files))
+      .catch((e) => logFp('Error vaciando la lista: ' + e.message));
+  });
+
+  if ($('fpBuild')) $('fpBuild').addEventListener('click', () => {
+    if (fpBusy) return;
+    if (!fpSession || !fpFiles.length) { alert('Agrega archivos primero.'); return; }
+
+    const payload = {
+      mode: fpMode,
+      scale: Number($('fpScale') ? $('fpScale').value : 1) || 1,
+      remove_duplicates: $('fpDedup') ? $('fpDedup').checked : false,
+      name: $('fpName') ? $('fpName').value : '',
+      zip: '',
+      image: '',
+      data: '',
+      sprite_frames: '',
+    };
+
+    if (fpMode === 'zip') {
+      payload.zip = fpRoles.zip;
+      if (!payload.zip) { alert('Selecciona un ZIP de frames en el recuadro superior.'); return; }
+    } else if (fpMode === 'atlas') {
+      payload.image = fpRoles.image;
+      payload.data = fpRoles.data;
+      if (!payload.image || !payload.data) {
+        alert('Selecciona la imagen y los datos del atlas.');
+        return;
+      }
+    } else {
+      if (fpRoles.godot_zip) {
+        payload.zip = fpRoles.godot_zip;
+      } else {
+        payload.sprite_frames = fpRoles.sprite_frames;
+        payload.image = fpRoles.godot_image;
+        if (!payload.sprite_frames || !payload.image) {
+          alert('Selecciona el .tres/.res y su imagen, o un ZIP completo.');
+          return;
+        }
+      }
+    }
+
+    setFpBusy(true);
+    $('fpResultCard').classList.add('hidden');
+    logFp(`Empaquetando en modo ${fpMode}…`);
+    fpUi.start();
+    fpUi.update(3, 'Preparando empaquetado…');
+
+    fetch(API_BASE + '/api/packer/export?id=' + encodeURIComponent(fpSession), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+      .then(({ ok, d }) => {
+        if (!ok || !d.id) throw new Error(d.error || 'No se pudo iniciar el empaquetado');
+        return pollJob(d.id, fpUi, (status, id) => {
+          const box = $('fpResult');
+          const card = $('fpResultCard');
+          card.classList.remove('hidden');
+          box.innerHTML = '';
+          const info = document.createElement('p');
+          info.className = 'muted small';
+          info.textContent = status.out_name;
+          const btn = document.createElement('button');
+          btn.className = 'btn primary';
+          btn.textContent = 'Descargar ' + status.out_name;
+          btn.addEventListener('click', () => {
+            downloadJob(id, status.out_name)
+              .then((size) => downloadLog(status.out_name, size, logFp))
+              .catch((e) => logFp('Error descargando: ' + e.message));
+          });
+          box.appendChild(info);
+          box.appendChild(btn);
+          box.appendChild(makeDownloadLink(API_BASE + '/api/job/download?id=' + encodeURIComponent(id), status.out_name));
+          logFp('Listo: ' + status.out_name);
+          setFpBusy(false);
+        });
+      })
+      .catch((e) => { fpUi.fail(e.message); logFp('Error: ' + e.message); setFpBusy(false); });
   });
 
   /* ------------------------------------------------------------------ */

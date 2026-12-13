@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0e0b1a">
 <title>Jarret Corner Tools</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%23ff3d9a'/><text x='32' y='43' font-size='28' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='%23160d22'>JC</text></svg>">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 
@@ -19,6 +19,7 @@
     <button class="nav-pill active" data-route="/">Main</button>
     <button class="nav-pill" data-route="/fml">FMLDescompacter</button>
     <button class="nav-pill" data-route="/spritemap">Spritemap → Funky</button>
+    <button class="nav-pill" data-route="/packer">Funkier Pacher</button>
   </nav>
 </header>
 
@@ -50,6 +51,12 @@
         <span class="tool-desc">Convierte un spritemap (Animation.json + spritemap1) en frames PNG por animación, listo para FNF.</span>
         <span class="tool-go">Abrir →</span>
       </button>
+      <button class="tool-card" data-route="/packer">
+        <span class="tool-icon">🧵</span>
+        <span class="tool-title">Funkier Pacher</span>
+        <span class="tool-desc">Empaqueta frames o atlas en cintas PNG/WebP para Funky y descompone SpriteFrames de Godot (.tres/.res).</span>
+        <span class="tool-go">Abrir →</span>
+      </button>
     </div>
   </section>
 
@@ -59,12 +66,12 @@
       <p class="eyebrow">Mini Toolbox</p>
       <h1>FMLDescompacter</h1>
       <p class="muted">Abre un <code>.FML</code> o <code>.FMP</code>, inspecciona, optimiza sus sprites (PNGs) y conviértelo a su formato inverso. Todo procesado en Rust.</p>
-      <label class="drop" id="fmlDrop">
-        <input id="fmlFile" type="file" accept=".fml,.FML,.fmp,.FMP,application/octet-stream,application/zip">
+      <div class="drop" id="fmlDrop" role="button" tabindex="0">
+        <input id="fmlFile" type="file" accept="*/*">
         <span class="drop-icon">📦</span>
         <span class="drop-title" id="fmlFileName">Selecciona un .FML o .FMP</span>
         <span class="drop-hint">o toca aquí para buscar el archivo</span>
-      </label>
+      </div>
       <div class="row">
         <button id="fmlInspectBtn" class="btn ghost">Inspeccionar</button>
         <button id="fmlOptimizeBtn" class="btn primary">Optimizar sprites</button>
@@ -107,12 +114,12 @@
       <h1>Exportador de frames</h1>
       <p class="muted">Sube <code>Animation.json</code>, <code>spritemap1.json</code> y <code>spritemap1.png</code> (y opcionalmente <code>anims.xml</code> o <code>anims.json</code>). La app detecta las animaciones y exporta sus frames PNG listos para Funky. Todo en Rust.</p>
 
-      <label class="drop" id="pkDrop">
-        <input id="pkFiles" type="file" accept=".json,.JSON,.png,.PNG,.xml,.XML,.zip,.ZIP,application/json,image/png,text/xml,application/zip" multiple>
+      <div class="drop" id="pkDrop" role="button" tabindex="0">
+        <input id="pkFiles" type="file" accept="*/*">
         <span class="drop-icon">🧩</span>
         <span class="drop-title" id="pkDropTitle">Agrega los archivos del spritemap</span>
-        <span class="drop-hint">Animation.json · spritemap1.json · spritemap1.png · anims.xml/json · o un ZIP</span>
-      </label>
+        <span class="drop-hint">Animation.json · spritemap1.json · spritemap1.png · anims.xml/json · o un ZIP (uno por uno o arrástralos)</span>
+      </div>
 
       <div class="file-list" id="pkList"></div>
       <div class="row">
@@ -194,8 +201,115 @@
     </div>
   </section>
 
+  <!-- ========================= FUNKIER PACHER ========================= -->
+  <section id="view-packer" class="view hidden">
+    <div class="card">
+      <p class="eyebrow">Funkier Pacher!</p>
+      <h1>Empaquetador de cintas</h1>
+      <p class="muted">Genera las cintas horizontales <code>PNG</code> + <code>WebP</code> por animación que usa Funky. Puedes partir de un ZIP de frames, de una imagen + sus datos de atlas, o descomprimir un <code>SpriteFrames</code> de Godot 4.</p>
+
+      <div class="tabs" id="fpModes">
+        <button class="tab active" type="button" data-pmode="zip">ZIP de frames</button>
+        <button class="tab" type="button" data-pmode="atlas">PNG + Atlas</button>
+        <button class="tab" type="button" data-pmode="godot">Godot</button>
+      </div>
+
+      <div class="pmode" id="fpModeZip">
+        <div class="drop" id="fpZipDrop" role="button" tabindex="0">
+          <input id="fpZipInput" type="file" accept="*/*">
+          <span class="drop-icon">🗜️</span>
+          <span class="drop-title" id="fpZipName">Selecciona un ZIP de frames</span>
+          <span class="drop-hint">PNG numerados por animación: idle_0001.png, idle_0002.png…</span>
+        </div>
+      </div>
+
+      <div class="pmode hidden" id="fpModeAtlas">
+        <div class="drop" id="fpImageDrop" role="button" tabindex="0">
+          <input id="fpImageInput" type="file" accept="*/*">
+          <span class="drop-icon">🖼️</span>
+          <span class="drop-title" id="fpImageName">Selecciona la imagen del atlas</span>
+          <span class="drop-hint">PNG, JPG o WebP</span>
+        </div>
+        <div class="drop" id="fpDataDrop" role="button" tabindex="0">
+          <input id="fpDataInput" type="file" accept="*/*">
+          <span class="drop-icon">🗂️</span>
+          <span class="drop-title" id="fpDataName">Selecciona los datos del atlas</span>
+          <span class="drop-hint">XML, JSON, PLIST, .atlas o .fnt</span>
+        </div>
+      </div>
+
+      <div class="pmode hidden" id="fpModeGodot">
+        <div class="drop" id="fpTresDrop" role="button" tabindex="0">
+          <input id="fpTresInput" type="file" accept="*/*">
+          <span class="drop-icon">🤖</span>
+          <span class="drop-title" id="fpTresName">Selecciona el SpriteFrames (.tres/.res)</span>
+          <span class="drop-hint">Archivo suelto; luego agrega la imagen de su atlas</span>
+        </div>
+        <div class="drop" id="fpGodotImageDrop" role="button" tabindex="0">
+          <input id="fpGodotImageInput" type="file" accept="*/*">
+          <span class="drop-icon">🖼️</span>
+          <span class="drop-title" id="fpGodotImageName">Imagen del atlas del SpriteFrames</span>
+          <span class="drop-hint">PNG, JPG o WebP</span>
+        </div>
+        <div class="drop" id="fpGodotZipDrop" role="button" tabindex="0">
+          <input id="fpGodotZipInput" type="file" accept="*/*">
+          <span class="drop-icon">🗜️</span>
+          <span class="drop-title" id="fpGodotZipName">…o un ZIP con .tres/.res + imágenes</span>
+          <span class="drop-hint">Si agregas este ZIP, se usa en lugar de los archivos sueltos</span>
+        </div>
+      </div>
+
+      <div class="file-list" id="fpList"></div>
+      <div class="row">
+        <button class="btn ghost small" id="fpClear">Vaciar lista</button>
+        <span class="muted small" id="fpCount">0 archivos</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Exportar</h2>
+      <div class="settings">
+        <label class="field">Nombre del ZIP (opcional)
+          <input id="fpName" type="text" placeholder="TJ-packer">
+        </label>
+        <label class="field">Escala <output id="fpScaleOut">1.00×</output>
+          <input id="fpScale" type="range" min="0.5" max="1" step="0.05" value="1">
+        </label>
+      </div>
+      <div class="checks">
+        <label class="check"><input id="fpDedup" type="checkbox"> Quitar frames duplicados consecutivos</label>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="fpBuild">Empaquetar</button>
+      </div>
+      <p class="muted small">Salida: un ZIP con <code>&lt;anim&gt;.png</code> y <code>&lt;anim&gt;.webp</code> por animación. En modo Godot con ZIP se detectan los atlas automáticamente.</p>
+    </div>
+
+    <div class="card job-card hidden" id="fpJobCard">
+      <div class="job-head">
+        <span class="job-stage" id="fpStage">Preparando…</span>
+        <span class="job-pct" id="fpPct">0%</span>
+      </div>
+      <div class="progress"><div class="progress-bar" id="fpBar"></div></div>
+      <div class="job-foot">
+        <span id="fpElapsed">0.0 s</span>
+        <button class="btn small ghost" id="fpCancel">Cancelar</button>
+      </div>
+    </div>
+
+    <div class="card hidden" id="fpResultCard">
+      <h2>Resultado</h2>
+      <div id="fpResult" class="result"></div>
+    </div>
+
+    <div class="card">
+      <h2>Logs</h2>
+      <pre id="fpLog" class="log">Esperando acción…</pre>
+    </div>
+  </section>
+
 </main>
 
-<script src="/app.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

@@ -210,6 +210,7 @@ h2 { font-size: 1.02rem; margin: 0 0 0.6em; letter-spacing: 0.2px; }
 
 /* ---------------- inputs / buttons ---------------- */
 .drop {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -226,7 +227,15 @@ h2 { font-size: 1.02rem; margin: 0 0 0.6em; letter-spacing: 0.2px; }
   transition: border-color 0.15s, background 0.15s;
 }
 .drop:hover, .drop.over { border-color: var(--cyan); background: rgba(52, 231, 200, 0.07); }
-.drop input { display: none; }
+.drop input {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
 .drop-icon { font-size: 1.5rem; }
 .drop-title { font-weight: 600; }
 .drop-hint { color: var(--muted); font-size: 0.84rem; }
@@ -366,6 +375,57 @@ h2 { font-size: 1.02rem; margin: 0 0 0.6em; letter-spacing: 0.2px; }
   cursor: pointer;
 }
 .file-remove:hover { background: rgba(255, 84, 112, 0.3); }
+
+/* ---------------- tabs ---------------- */
+.tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 12px 0 2px;
+  padding: 2px;
+}
+.tabs::-webkit-scrollbar { display: none; }
+
+.tab {
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: 0.86rem;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  padding: 7px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.07); }
+.tab.active {
+  color: var(--text);
+  border-color: rgba(52, 231, 200, 0.45);
+  background: linear-gradient(135deg, rgba(52, 231, 200, 0.16), rgba(139, 92, 246, 0.16));
+}
+
+.drop:focus-visible, .tab:focus-visible, .nav-pill:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.field input[type="range"] {
+  padding: 0;
+  height: 26px;
+  background: transparent;
+  border: none;
+  accent-color: var(--pink);
+  cursor: pointer;
+}
+.field output {
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  margin-left: 6px;
+}
 
 /* ---------------- mobile ---------------- */
 @media (max-width: 640px) {
