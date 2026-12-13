@@ -45,7 +45,7 @@ pub fn projects() -> Vec<ProjectInfo> {
         },
         ProjectInfo {
             id: "fml".to_string(),
-            title: "FML / FMP".to_string(),
+            title: "FMLDescompacter".to_string(),
             description: "Abre .FML, optimiza PNGs y convierte FML <-> FMP.".to_string(),
             route: "/fml".to_string(),
         },

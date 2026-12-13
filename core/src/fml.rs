@@ -208,7 +208,7 @@ struct FmlAtlas { pages: Vec<FmlAtlasPage> }
 #[derive(Debug, Deserialize)]
 struct FmlRegion { height: u32, page: usize, width: u32, x: u32, y: u32 }
 #[derive(Debug, Deserialize)]
-struct FmlFrameRef { region: usize, #[serde(default)] x: i64, #[serde(default)] y: i64 }
+struct FmlFrameRef { region: Option<usize>, #[serde(default)] x: i64, #[serde(default)] y: i64 }
 #[derive(Debug, Deserialize)]
 struct FmlSpeed { mode: String, value: f64 }
 #[derive(Debug, Deserialize)]
@@ -311,11 +311,18 @@ pub fn fml_to_fmp(bytes: &[u8], name: &str) -> Result<ConvertResult, String> {
             let mut strip: RgbaImage = ImageBuffer::from_pixel(strip_w, fh, image::Rgba([0, 0, 0, 0]));
 
             for (fi, frame) in anim.frames.iter().enumerate() {
-                if frame.region >= manifest.regions.len() {
-                    logs.push(format!("WARN: {sprite_name} anim {ai} frame {fi} región fuera de rango"));
-                    continue;
-                }
-                let reg = &manifest.regions[frame.region];
+                let region_index = match frame.region {
+                    Some(r) if r < manifest.regions.len() => r,
+                    Some(r) => {
+                        logs.push(format!("WARN: {sprite_name} anim {ai} frame {fi} región {r} fuera de rango"));
+                        continue;
+                    }
+                    None => {
+                        logs.push(format!("WARN: {sprite_name} anim {ai} frame {fi} región null (frame vacío)"));
+                        continue;
+                    }
+                };
+                let reg = &manifest.regions[region_index];
                 if reg.page >= pages.len() {
                     logs.push(format!("WARN: {sprite_name} anim {ai} frame {fi} página fuera de rango"));
                     continue;
